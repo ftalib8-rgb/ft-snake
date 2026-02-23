@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FT Snake Loop</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --snake: #373630;
+    }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    }
+    /* Responsive square stage */
+    .wrap {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      box-sizing: border-box;
+      background: var(--bg);
+    }
+    .stage {
+      width: min(720px, 92vw);
+      aspect-ratio: 1 / 1;
+      position: relative;
+      background: var(--bg);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: var(--bg);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="stage">
+      <canvas id="c"></canvas>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * FT Snake Loop (autoplay)
+     * - White background (#ffffff)
+     * - Snake chain color (#373630)
+     * - Clean, portfolio-friendly motion mark
+     */
+
+    const BG = "#ffffff";
+    const SNAKE = "#373630";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+
+    // Grid settings (virtual)
+    const GRID = 30;       // 30x30 grid
+    const PAD  = 2;        // padding in grid units (inset)
+    const SPEED = 10;      // steps per second
+    const SNAKE_LEN = 34;  // segment count
+
+    // Build a path that "draws" FT on the grid.
+    // We'll define strokes as polylines (grid coordinates), then expand into step-by-step points.
+    function linePoints(x0, y0, x1, y1) {
+      const pts = [];
+      const dx = Math.sign(x1 - x0);
+      const dy = Math.sign(y1 - y0);
+      let x = x0, y = y0;
+      pts.push([x, y]);
+      while (x !== x1 || y !== y1) {
+        if (x !== x1) x += dx;
+        if (y !== y1) y += dy;
+        pts.push([x, y]);
+      }
+      return pts;
+    }
+
+    function polylineToSteps(poly) {
+      const out = [];
+      for (let i = 0; i < poly.length - 1; i++) {
+        const [x0,y0] = poly[i];
+        const [x1,y1] = poly[i+1];
+        const seg = linePoints(x0,y0,x1,y1);
+        // avoid duplicate point at joins
+        if (i > 0) seg.shift();
+        out.push(...seg);
+      }
+      return out;
+    }
+
+    function dedupeConsecutive(points) {
+      const out = [];
+      for (const p of points) {
+        const last = out[out.length - 1];
+        if (!last || last[0] !== p[0] || last[1] !== p[1]) out.push(p);
+      }
+      return out;
+    }
+
+    // Define letter proportions inside the grid.
+    // "F" on left, "T" on right, centered vertically.
+    // Coordinates: (0..GRID-1)
+    const midY = Math.floor(GRID * 0.50);
+    const topY = PAD + 4;
+    const botY = GRID - PAD - 5;
+
+    const fLeft = PAD + 5;
+    const fRight = fLeft + 9;
+
+    const tLeft = GRID - PAD - 14;
+    const tRight = tLeft + 12;
+    const tMidX = Math.floor((tLeft + tRight) / 2);
+
+    // Strokes for F:
+    // vertical stem + top bar + mid bar
+    const F_STROKES = [
+      // stem
+      [[fLeft, topY], [fLeft, botY]],
+      // top bar
+      [[fLeft, topY], [fRight, topY]],
+      // mid bar
+      [[fLeft, midY], [fRight - 3, midY]],
+    ];
+
+    // Strokes for T:
+    // top bar + vertical stem
+    const T_STROKES = [
+      // top bar
+      [[tLeft, topY], [tRight, topY]],
+      // stem
+      [[tMidX, topY], [tMidX, botY]],
+    ];
+
+    // A “pen plotter” style order:
+    // Trace F stem (down), go back up to top, across top bar, down to mid, across mid bar,
+    // travel to T top-left, across T bar, then down T stem, then return to start via a smooth-ish perimeter loop.
+    const travel = (a, b) => [[a[0],a[1]], [b[0],b[1]]];
+
+    const start = [fLeft, topY];
+
+    const pathPolylines = [];
+
+    // F stem down
+    pathPolylines.push([[fLeft, topY], [fLeft, botY]]);
+    // back up to top
+    pathPolylines.push([[fLeft, botY], [fLeft, topY]]);
+    // F top bar
+    pathPolylines.push([[fLeft, topY], [fRight, topY]]);
+    // move to mid start
+    pathPolylines.push(travel([fRight, topY], [fLeft, midY]));
+    // F mid bar
+    pathPolylines.push([[fLeft, midY], [fRight - 3, midY]]);
+    // move to T top-left
+    pathPolylines.push(travel([fRight - 3, midY], [tLeft, topY]));
+    // T top bar
+    pathPolylines.push([[tLeft, topY], [tRight, topY]]);
+    // move to stem top
+    pathPolylines.push(travel([tRight, topY], [tMidX, topY]));
+    // T stem down
+    pathPolylines.push([[tMidX, topY], [tMidX, botY]]);
+
+    // Return loop around the outer area back to start (keeps it feeling continuous)
+    const loopA = [tMidX, botY];
+    const loopB = [GRID - PAD - 3, botY];
+    const loopC = [GRID - PAD - 3, topY - 2];
+    const loopD = [PAD + 2, topY - 2];
+    const loopE = [PAD + 2, botY];
+    const loopF = [fLeft, botY];
+    const loopG = start;
+
+    pathPolylines.push([loopA, loopB, loopC, loopD, loopE, loopF, loopG]);
+
+    // Expand to step-by-step points
+    let path = [];
+    for (const poly of pathPolylines) {
+      path.push(...polylineToSteps(poly));
+    }
+    path = dedupeConsecutive(path);
+
+    // --- Rendering + animation ---
+
+    function resize() {
+      const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function gridToPx(x, y, cell, offsetX, offsetY) {
+      return [offsetX + x * cell, offsetY + y * cell];
+    }
+
+    function draw(segments, headIndex) {
+      const w = canvas.getBoundingClientRect().width;
+      const h = canvas.getBoundingClientRect().height;
+
+      // Clear
+      ctx.clearRect(0, 0, w, h);
+
+      // Compute cell size and centering
+      const cell = Math.min(w, h) / GRID;
+      const offsetX = (w - cell * GRID) / 2;
+      const offsetY = (h - cell * GRID) / 2;
+
+      // Optional subtle “guide” (very light, can remove if you want)
+      // ctx.globalAlpha = 0.05;
+      // ctx.strokeStyle = SNAKE;
+      // ctx.lineWidth = 1;
+      // ctx.strokeRect(offsetX + cell * PAD, offsetY + cell * PAD, cell * (GRID - 2*PAD), cell * (GRID - 2*PAD));
+      // ctx.globalAlpha = 1;
+
+      // Draw snake as rounded segments
+      const r = cell * 0.38; // segment radius
+      for (let i = 0; i < segments.length; i++) {
+        const [gx, gy] = segments[i];
+        const [px, py] = gridToPx(gx + 0.5, gy + 0.5, cell, offsetX, offsetY);
+
+        // Fade tail slightly for depth
+        const t = i / (segments.length - 1);
+        ctx.globalAlpha = 0.25 + 0.75 * t;
+
+        ctx.beginPath();
+        ctx.fillStyle = SNAKE;
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Head accent (slightly larger)
+      const head = segments[segments.length - 1];
+      const [hx, hy] = gridToPx(head[0] + 0.5, head[1] + 0.5, cell, offsetX, offsetY);
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.fillStyle = SNAKE;
+      ctx.arc(hx, hy, r * 1.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Snake segments follow the path
+    let headIndex = 0;
+    let lastTime = performance.now();
+    let acc = 0;
+
+    function tick(now) {
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+      acc += dt;
+
+      const stepTime = 1 / SPEED;
+      while (acc >= stepTime) {
+        acc -= stepTime;
+        headIndex = (headIndex + 1) % path.length;
+      }
+
+      // Build current segments from the path behind the head
+      const segments = [];
+      for (let i = SNAKE_LEN - 1; i >= 0; i--) {
+        const idx = (headIndex - i + path.length) % path.length;
+        segments.push(path[idx]);
+      }
+
+      draw(segments, headIndex);
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
